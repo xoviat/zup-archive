@@ -24,10 +24,8 @@ use zstd::Decoder;
 use zstd::dict::DecoderDictionary;
 
 use crate::error::{Result, ZupError};
-use crate::layout::{self, FLAG_COMPRESSED, FLAG_DIR, Superblock};
+use crate::layout::{self, FLAG_COMPRESSED, FLAG_DIR, MAX_NODE_LEN, Superblock};
 
-/// Upper bound on a single node's payload, as enforced by docserver.
-const MAX_NODE_LEN: u64 = 100_000_000;
 /// Guard against corrupt archives that nest directories cyclically.
 const MAX_DEPTH: usize = 1024;
 

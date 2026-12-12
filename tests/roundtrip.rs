@@ -386,6 +386,30 @@ fn stored_sizes_are_exact() {
 }
 
 #[test]
+fn writer_rejects_nodes_over_the_reader_limit() {
+    let options = PackOptions {
+        compression: None,
+        threads: 1,
+    };
+    let mut writer = ZupWriter::with_options(Vec::new(), options);
+    writer
+        .add_file("too-big.bin", vec![0; 100_000_001])
+        .unwrap();
+
+    let err = match writer.finish() {
+        Ok(_) => panic!("an oversized node was packed successfully"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(
+            &err,
+            ZupError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput
+        ),
+        "{err}"
+    );
+}
+
+#[test]
 fn compression_config_roundtrip() {
     // Different levels and dictionary sizes must all produce readable output.
     let tmp = TempDir::new().unwrap();

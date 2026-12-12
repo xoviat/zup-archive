@@ -31,12 +31,22 @@ use zstd::dict::EncoderDictionary;
 use crate::blocking_map::BlockingSlotMap;
 use crate::error::{Result, ZupError};
 use crate::file::{FileData, mmap_file};
-use crate::layout::{self, FLAG_COMPRESSED, FLAG_DIR, MAGIC, VERSION};
+use crate::layout::{self, FLAG_COMPRESSED, FLAG_DIR, MAGIC, MAX_NODE_LEN, VERSION};
 
 type Hash = [u8; 32];
 
 fn hash(data: &[u8]) -> Hash {
     *blake3::hash(data).as_bytes()
+}
+
+fn validate_node_len(len: usize) -> io::Result<()> {
+    if len as u64 > MAX_NODE_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("node payload exceeds the {MAX_NODE_LEN}-byte format limit"),
+        ));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -595,6 +605,7 @@ impl<W: Write> Writer<W> {
     }
 
     fn write_node(&mut self, buf: &[u8], node_type: NodeType) -> Result<layout::Node> {
+        validate_node_len(buf.len())?;
         let (hash, uncompressed_bytes, is_compressed) = match node_type {
             NodeType::Dir => (hash(buf), buf.len(), false),
             NodeType::File {
@@ -603,6 +614,7 @@ impl<W: Write> Writer<W> {
                 is_compressed,
             } => (hash, file_len, is_compressed),
         };
+        validate_node_len(uncompressed_bytes)?;
 
         // Track stats before dedup
         self.stats.nodes_before_dedup += 1;
@@ -633,6 +645,7 @@ impl<W: Write> Writer<W> {
     }
 
     fn write_data(&mut self, buf: &[u8]) -> io::Result<layout::Range> {
+        validate_node_len(buf.len())?;
         self.f.write_all(buf)?;
         let res = layout::Range {
             offset: self.offset,
@@ -737,6 +750,10 @@ fn pack_tree<W: Write>(mut tree: Tree, out: W, options: &PackOptions) -> Result<
         let handle = std::thread::spawn(move || {
             let mut process = |file_data: &[u8], file_hash: Hash, id: usize| {
                 let file_len = file_data.len();
+                if let Err(e) = validate_node_len(file_len) {
+                    blocking_map.insert(slot, id, FileResult::Error(e));
+                    return;
+                }
 
                 // Check the global dedup table; needs a separate statement to
                 // avoid holding the lock across `insert`.

@@ -27,6 +27,9 @@
 //! This module is a faithful port of `embassy-rs/docserver`'s
 //! `src/common/zup/layout.rs`.
 
+/// Maximum payload size supported by the default reader and writer.
+pub(crate) const MAX_NODE_LEN: u64 = 100_000_000;
+
 /// Node flag: the node's range holds zstd-compressed data.
 pub const FLAG_COMPRESSED: u32 = 1;
 /// Node flag: the node is a directory (its payload is a child listing).
