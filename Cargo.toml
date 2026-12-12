@@ -1,0 +1,23 @@
+[package]
+name = "zup-archive"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Read and write .zup archives: the content-deduplicated, dictionary-compressed archive format from embassy-rs/docserver, with a zip-like API"
+readme = "README.md"
+keywords = ["archive", "zup", "compression", "zstd", "zip"]
+categories = ["compression", "encoding", "filesystem"]
+
+# The crate is used as `zup` (the format's name), matching how `zip` is used.
+[lib]
+name = "zup"
+path = "src/lib.rs"
+
+[dependencies]
+blake3 = "1"
+memmap2 = "0.9"
+rand = "0.10"
+zstd = "0.14"
+
+[dev-dependencies]
+tempfile = "3.27.0"
