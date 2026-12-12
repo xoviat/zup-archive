@@ -1,8 +1,5 @@
-//! File access utilities used by the packer's fast compression path.
-//!
-//! Ported from `embassy-rs/docserver`'s `src/common/file.rs`.
+//! Owned file access utilities used by the packer's compression path.
 
-use std::fs::Metadata;
 use std::path::Path;
 use std::sync::Arc;
 use std::{fs, io};
@@ -13,24 +10,6 @@ pub(crate) enum FileData {
     Bytes(Arc<Vec<u8>>),
     /// Owned heap copy of file data.
     Vec(Vec<u8>),
-    /// Memory-mapped file data.
-    Mmap(memmap2::Mmap),
-}
-
-impl FileData {
-    #[inline]
-    pub const fn is_mapped(&self) -> bool {
-        matches!(self, Self::Mmap(_))
-    }
-
-    #[inline]
-    pub fn into_vec(self) -> Self {
-        Self::Vec(match self {
-            Self::Bytes(bytes) => bytes.as_ref().clone(),
-            Self::Vec(vec) => vec,
-            Self::Mmap(mmap) => mmap.as_ref().to_vec(),
-        })
-    }
 }
 
 impl AsRef<[u8]> for FileData {
@@ -38,23 +17,30 @@ impl AsRef<[u8]> for FileData {
         match self {
             FileData::Bytes(bytes) => bytes.as_slice(),
             FileData::Vec(v) => v.as_slice(),
-            FileData::Mmap(m) => m.as_ref(),
         }
     }
 }
 
-// SAFETY: mmap is safe as long as the file is not truncated concurrently.
-// For a packer reading a static tree this is a reasonable assumption.
-pub(crate) unsafe fn mmap_file(path: &Path, meta: &Metadata) -> io::Result<FileData> {
-    if meta.len() > 16 * 1024
-        && let Ok(file) = fs::File::open(path)
-        && let Ok(mmap) = unsafe { memmap2::Mmap::map(&file) }
-    {
-        #[cfg(unix)]
-        let _ = mmap.advise(memmap2::Advice::Sequential);
+/// Reads a source file into owned memory.
+///
+/// Owned reads avoid the undefined-behavior risks of retaining a file-backed
+/// mapping while another process modifies or truncates the source file.
+pub(crate) fn read_file(path: &Path) -> io::Result<FileData> {
+    fs::read(path).map(FileData::Vec)
+}
 
-        Ok(FileData::Mmap(mmap))
-    } else {
-        Ok(FileData::Vec(fs::read(path)?))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_files_are_read_into_owned_memory() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("source.bin");
+        fs::write(&path, vec![b'x'; 20_000]).unwrap();
+
+        let data = read_file(&path).unwrap();
+        assert!(matches!(data, FileData::Vec(_)));
+        assert_eq!(data.as_ref(), vec![b'x'; 20_000]);
     }
 }

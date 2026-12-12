@@ -4,8 +4,8 @@
 //!
 //! * [`pack_dir`] / [`pack_dir_to`] — pack a directory tree, exactly like
 //!   docserver's `zup` command. This is the *fast compression path*: files are
-//!   memory-mapped, a shared zstd dictionary is trained on a random sample of
-//!   the contents, every file is hashed (BLAKE3), compressed and deduplicated
+//!   read into owned buffers, a shared zstd dictionary is trained on a random
+//!   sample of the contents, every file is hashed (BLAKE3), compressed and deduplicated
 //!   on a pool of worker threads, and results are handed to a single writer
 //!   thread through a blocking slot map that applies backpressure.
 //! * [`ZupWriter`] — a zip-style builder for archives assembled from
@@ -30,7 +30,7 @@ use zstd::dict::EncoderDictionary;
 
 use crate::blocking_map::BlockingSlotMap;
 use crate::error::{Result, ZupError};
-use crate::file::{FileData, mmap_file};
+use crate::file::{FileData, read_file};
 use crate::layout::{self, FLAG_COMPRESSED, FLAG_DIR, MAGIC, MAX_NODE_LEN, VERSION};
 
 type Hash = [u8; 32];
@@ -225,13 +225,13 @@ pub(crate) enum Tree {
 
 #[derive(Clone)]
 pub(crate) enum FileSrc {
-    /// A file on disk, read lazily (memory-mapped when large enough).
-    Fs { path: PathBuf, meta: fs::Metadata },
+    /// A file on disk, read lazily into an owned buffer.
+    Fs(PathBuf),
     /// An in-memory entry added through [`ZupWriter`].
     Mem(Arc<Vec<u8>>),
 }
 
-/// Walk the filesystem once, capturing the full tree and all file metadata.
+/// Walk the filesystem once, capturing the full tree and all file paths.
 /// Directory children are sorted immediately so the traversal order is stable.
 fn build_tree(path: PathBuf) -> Result<Tree> {
     let metadata = fs::metadata(&path)?;
@@ -251,15 +251,11 @@ fn build_tree(path: PathBuf) -> Result<Tree> {
             if file_type.is_dir() {
                 children.push((name, build_tree(child_path)?));
             } else if file_type.is_file() {
-                let metadata = entry.metadata()?;
                 children.push((
                     name,
                     Tree::File {
                         id: 0,
-                        src: FileSrc::Fs {
-                            path: child_path,
-                            meta: metadata,
-                        },
+                        src: FileSrc::Fs(child_path),
                     },
                 ));
             }
@@ -270,10 +266,7 @@ fn build_tree(path: PathBuf) -> Result<Tree> {
     } else if metadata.is_file() {
         Ok(Tree::File {
             id: 0,
-            src: FileSrc::Fs {
-                path,
-                meta: metadata,
-            },
+            src: FileSrc::Fs(path),
         })
     } else {
         Err(io::Error::new(
@@ -440,7 +433,7 @@ impl Clone for WriterCompress {
 
 /// Samples file contents (shuffled, deduplicated, capped at
 /// `dict_train_size`) and trains a shared zstd dictionary. Populates `cache`
-/// so workers can reuse the sampled data instead of re-mapping it.
+/// so workers can reuse the sampled data instead of reading it again.
 fn train_dict(
     files: &[FileSrc],
     cfg: &Compression,
@@ -453,7 +446,6 @@ fn train_dict(
     let mut training_data = Vec::with_capacity(cfg.dict_train_size.min(1 << 20));
     let mut training_sizes = Vec::new();
     let mut total_len = 0usize;
-    let mut vma_count: u32 = 0;
 
     for id in order {
         if total_len >= cfg.dict_train_size {
@@ -461,10 +453,7 @@ fn train_dict(
         }
 
         let file_data = match &files[id] {
-            FileSrc::Fs { path, meta } => {
-                // SAFETY: the packer only ever reads a static tree.
-                unsafe { mmap_file(path, meta)? }
-            }
+            FileSrc::Fs(path) => read_file(path)?,
             FileSrc::Mem(bytes) => FileData::Bytes(Arc::clone(bytes)),
         };
         let file_hash = hash(file_data.as_ref());
@@ -478,17 +467,7 @@ fn train_dict(
         total_len += file_data.as_ref().len();
         training_sizes.push(file_data.as_ref().len());
         training_data.extend_from_slice(file_data.as_ref());
-
-        if file_data.is_mapped() {
-            vma_count += 1;
-        }
-
-        // Keep the number of live mappings bounded on very large trees.
-        if file_data.is_mapped() && vma_count > 25_000 {
-            e.insert(file_data.into_vec());
-        } else {
-            e.insert(file_data);
-        }
+        e.insert(file_data);
     }
 
     let (dict, warning) = if training_data.len() < 100 {
@@ -798,11 +777,10 @@ fn pack_tree<W: Write>(mut tree: Tree, out: W, options: &PackOptions) -> Result<
                 };
 
                 match src {
-                    FileSrc::Fs { path, meta } => match cache.get(id) {
+                    FileSrc::Fs(path) => match cache.get(id) {
                         Some((buf, file_hash)) => process(buf, file_hash, id),
                         None => {
-                            // SAFETY: the packer only ever reads a static tree.
-                            let loaded = unsafe { mmap_file(path, meta) };
+                            let loaded = read_file(path);
                             match loaded {
                                 Ok(file_data) => {
                                     let file_hash = hash(file_data.as_ref());

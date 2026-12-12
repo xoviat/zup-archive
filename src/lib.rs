@@ -40,8 +40,8 @@
 //!
 //! ## Writing
 //!
-//! Pack a directory with the fast compression path (memory mapping,
-//! dictionary training, parallel compression, content deduplication):
+//! Pack a directory with the fast compression path (dictionary training,
+//! parallel compression, content deduplication):
 //!
 //! ```no_run
 //! # fn main() -> Result<(), zup::ZupError> {

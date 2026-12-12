@@ -7,14 +7,15 @@ dictionary-compressed directory archive — with an API modelled after the
 The format and the packing pipeline were extracted from
 [`embassy-rs/docserver`](https://github.com/embassy-rs/docserver), the server
 behind <https://docs.embassy.dev>, which stores rustdoc output in `.zup`
-archives. The fast compression path implemented there — memory-mapped reads,
-shared zstd dictionary training, parallel compression workers and
-BLAKE3-keyed content deduplication — is preserved here.
+archives. Its shared zstd dictionary training, parallel compression workers
+and BLAKE3-keyed content deduplication are preserved here. Source files are
+read into owned buffers rather than retained as memory maps, avoiding the
+soundness hazards of concurrent file modification.
 
-> **Provenance:** `src/layout.rs`, `src/blocking_map.rs`, `src/file.rs`, and
-> the core of `src/read.rs` / `src/write.rs` are ports of
-> `embassy-rs/docserver` (`src/common/zup/*`, `src/common/blocking_map.rs`,
-> `src/common/file.rs`). See upstream for its licensing terms.
+> **Provenance:** `src/layout.rs`, `src/blocking_map.rs`, and the core of
+> `src/read.rs` / `src/write.rs` are ports of `embassy-rs/docserver`
+> (`src/common/zup/*` and `src/common/blocking_map.rs`). See upstream for its
+> licensing terms.
 
 ## Format
 
@@ -87,14 +88,13 @@ let (_sink, stats) = writer.finish()?;
 
 `pack_dir` (and `ZupWriter::finish`) reproduce docserver's packer:
 
-1. Walk the directory tree **once**, capturing metadata; children are sorted
-   so the traversal order is stable.
-2. If compression is enabled, shuffle the file list, memory-map samples until
-   `dict_train_size` bytes are collected (deduplicating as it goes, bounding
-   the number of live mappings), and train a shared zstd dictionary with
-   `zstd::dict::from_continuous`.
+1. Walk the directory tree **once**, capturing file paths; children are
+   sorted so the traversal order is stable.
+2. If compression is enabled, shuffle the file list, read samples until
+   `dict_train_size` bytes are collected (deduplicating as it goes), and train
+   a shared zstd dictionary with `zstd::dict::from_continuous`.
 3. Spawn `threads` workers. Each worker loads a file (from the training cache
-   or by mapping it fresh), hashes it with BLAKE3, checks the global dedup
+   or by reading it fresh), hashes it with BLAKE3, checks the global dedup
    table, compresses it with a clone of the shared prepared dictionary, and
    hands the result to the writer through a blocking slot map — one file in
    flight per worker, so memory stays bounded and the writer is never starved.

@@ -15,7 +15,6 @@ path = "src/lib.rs"
 
 [dependencies]
 blake3 = "1"
-memmap2 = "0.9"
 rand = "0.10"
 zstd = "0.14"
 
