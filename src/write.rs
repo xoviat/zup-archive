@@ -856,7 +856,8 @@ fn pack_tree<W: Write>(mut tree: Tree, out: W, options: &PackOptions) -> Result<
 /// fast compression path.
 ///
 /// Symlinks and special files are skipped. The output file is created
-/// (truncating) and synced to disk before returning.
+/// (truncating) and synced to disk before returning. `output` must be outside
+/// `input` so that the archive cannot include itself.
 ///
 /// ```no_run
 /// # fn main() -> Result<(), zup::ZupError> {
@@ -870,16 +871,46 @@ pub fn pack_dir<P: AsRef<Path>, Q: AsRef<Path>>(
     options: &PackOptions,
 ) -> Result<PackStats> {
     let input = input.as_ref();
+    let output = output.as_ref();
     if !fs::metadata(input)?.is_dir() {
         return Err(
             io::Error::new(io::ErrorKind::InvalidInput, "input must be a directory").into(),
         );
     }
+    ensure_output_outside_input(input, output)?;
 
-    let file = fs::File::create(output.as_ref())?;
-    let (file, stats) = pack_dir_to_writer(input, file, options)?;
+    // Scan before creating the output as well, so even an unusual output
+    // alias cannot become an input file during the scan.
+    let tree = build_tree(input.to_path_buf())?;
+    let file = fs::File::create(output)?;
+    let (file, stats) = pack_tree(tree, file, options)?;
     file.sync_all()?;
     Ok(stats)
+}
+
+fn ensure_output_outside_input(input: &Path, output: &Path) -> Result<()> {
+    let input = fs::canonicalize(input)?;
+    let output = match fs::canonicalize(output) {
+        Ok(path) => path,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let file_name = output.file_name().ok_or(e)?;
+            let parent = output
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            fs::canonicalize(parent)?.join(file_name)
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    if output.starts_with(&input) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "output archive must be outside the input directory",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Like [`pack_dir`], but writes the archive to any [`Write`] sink and

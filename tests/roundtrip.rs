@@ -207,6 +207,35 @@ fn pack_dir_roundtrip() {
 }
 
 #[test]
+fn pack_dir_rejects_output_inside_input() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("src");
+    text_file(&src.join("a.txt"), "contents");
+    fs::create_dir(src.join("nested")).unwrap();
+
+    for output in [src.join("out.zup"), src.join("nested/out.zup")] {
+        let err = pack_dir(&src, &output, &PackOptions::default()).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ZupError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput
+            ),
+            "{err}"
+        );
+        assert!(!output.exists(), "rejected output was created");
+    }
+
+    // A sibling output remains valid and contains only the real input file.
+    let output = tmp.path().join("out.zup");
+    pack_dir(&src, &output, &PackOptions::default()).unwrap();
+    let archive = ZupArchive::open(output).unwrap();
+    assert_eq!(
+        archive.file_names().collect::<Vec<_>>(),
+        vec!["a.txt", "nested/"]
+    );
+}
+
+#[test]
 fn pack_dir_without_compression() {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("src");
