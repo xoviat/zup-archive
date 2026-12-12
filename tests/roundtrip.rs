@@ -543,8 +543,67 @@ fn extract_rejects_path_traversal() {
     let dest = tmp.path().join("dest");
     let err = archive.extract(&dest).unwrap_err();
     assert!(matches!(err, ZupError::InvalidFormat(_)), "{err}");
-    // Nothing escaped the destination directory.
+    // Nothing was written, including the destination root itself.
     assert!(!tmp.path().join("evil").exists());
+    assert!(!dest.exists());
+}
+
+#[test]
+fn extract_creates_destination_for_empty_archive() {
+    let writer = ZupWriter::new(Vec::new());
+    let (bytes, _) = writer.finish().unwrap();
+    let archive = ZupArchive::new(Cursor::new(bytes)).unwrap();
+
+    let tmp = TempDir::new().unwrap();
+    let dest = tmp.path().join("missing/parents/empty-output");
+    archive.extract(&dest).unwrap();
+    assert!(dest.is_dir());
+    assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
+}
+
+#[test]
+fn extract_rejects_an_existing_destination() {
+    let mut writer = ZupWriter::new(Vec::new());
+    writer.add_file("new.txt", b"archive").unwrap();
+    let (bytes, _) = writer.finish().unwrap();
+    let archive = ZupArchive::new(Cursor::new(bytes)).unwrap();
+
+    let tmp = TempDir::new().unwrap();
+    let dest = tmp.path().join("dest");
+    fs::create_dir(&dest).unwrap();
+    fs::write(dest.join("existing.txt"), b"keep").unwrap();
+
+    let err = archive.extract(&dest).unwrap_err();
+    assert!(
+        matches!(&err, ZupError::Io(e) if e.kind() == std::io::ErrorKind::AlreadyExists),
+        "{err}"
+    );
+    assert_eq!(fs::read(dest.join("existing.txt")).unwrap(), b"keep");
+    assert!(!dest.join("new.txt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_rejects_a_symlink_destination() {
+    use std::os::unix::fs::symlink;
+
+    let mut writer = ZupWriter::new(Vec::new());
+    writer.add_file("escaped.txt", b"archive").unwrap();
+    let (bytes, _) = writer.finish().unwrap();
+    let archive = ZupArchive::new(Cursor::new(bytes)).unwrap();
+
+    let tmp = TempDir::new().unwrap();
+    let outside = tmp.path().join("outside");
+    let dest = tmp.path().join("dest");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, &dest).unwrap();
+
+    let err = archive.extract(&dest).unwrap_err();
+    assert!(
+        matches!(&err, ZupError::Io(e) if e.kind() == std::io::ErrorKind::AlreadyExists),
+        "{err}"
+    );
+    assert!(!outside.join("escaped.txt").exists());
 }
 
 #[test]

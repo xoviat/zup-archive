@@ -53,7 +53,7 @@ let manifest = archive.read("flavors/stm32/Cargo.toml")?;
 let entry = archive.by_name("big.html")?;
 println!("compressed: {} bytes", entry.compressed_size());
 
-archive.extract("./docs-out")?;  // path-traversal safe
+archive.extract("./docs-out")?;  // fresh destination, path-traversal safe
 ```
 
 `ZupArchive` works over any `Read + Seek` source (`ZupArchive::new`),
@@ -63,6 +63,10 @@ stored and decompressed node payloads at 100,000,000 bytes, archives at one
 million entries, and directory nesting at 1024 levels. Use
 `ZupArchive::open_with_limits` or `ZupArchive::new_with_limits` with a custom
 `ReadLimits` when different bounds are required.
+
+`extract` validates every entry before writing and requires a fresh
+destination directory. Missing parents are created, but an existing
+destination (including a symlink) is rejected.
 
 Because the format does not store uncompressed sizes, `ZupFile::size()`
 returns `None` for compressed entries until they have been read through that

@@ -221,25 +221,29 @@ impl<R: Read + Seek> ZupArchive<R> {
 
     /// Extracts every entry into `directory`.
     ///
-    /// The directory must not exist yet (it is created if needed). Entry
-    /// names are validated so that absolute paths and `..` components cannot
-    /// escape `directory`.
+    /// The directory and any missing parents are created, but `directory`
+    /// itself must not already exist. This prevents extraction through
+    /// pre-existing symlinks. Entry names are all validated before any output
+    /// is created so that absolute paths and `..` components cannot escape
+    /// `directory`.
     pub fn extract<P: AsRef<Path>>(&self, directory: P) -> Result<()> {
         let directory = directory.as_ref();
-        for (idx, entry) in self.entries.iter().enumerate() {
-            let rel = entry.name.strip_suffix('/').unwrap_or(&entry.name);
-            let rel_path = Path::new(rel);
-            if rel.is_empty() {
-                return Err(ZupError::invalid("entry with empty name"));
-            }
-            for component in rel_path.components() {
-                if !matches!(component, std::path::Component::Normal(_)) {
-                    return Err(ZupError::invalid(
-                        "entry name contains an unsafe path component",
-                    ));
-                }
-            }
+        for entry in &self.entries {
+            validate_entry_path(entry)?;
+        }
 
+        if let Some(parent) = directory
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)?;
+        }
+        // Unlike create_dir_all, create_dir fails if the destination already
+        // exists, including when it is a symlink.
+        fs::create_dir(directory)?;
+
+        for (idx, entry) in self.entries.iter().enumerate() {
+            let rel_path = validate_entry_path(entry)?;
             let dest = directory.join(rel_path);
             if entry.is_dir {
                 fs::create_dir_all(&dest)?;
@@ -361,6 +365,22 @@ impl<R: Read + Seek> ZupArchive<R> {
         reader.read_exact(&mut buffer)?;
         Ok(buffer)
     }
+}
+
+fn validate_entry_path(entry: &Entry) -> Result<&Path> {
+    let rel = entry.name.strip_suffix('/').unwrap_or(&entry.name);
+    let rel_path = Path::new(rel);
+    if rel.is_empty() {
+        return Err(ZupError::invalid("entry with empty name"));
+    }
+    for component in rel_path.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return Err(ZupError::invalid(
+                "entry name contains an unsafe path component",
+            ));
+        }
+    }
+    Ok(rel_path)
 }
 
 /// A single entry (file or directory) inside a [`ZupArchive`].
