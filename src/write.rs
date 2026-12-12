@@ -237,9 +237,15 @@ fn build_tree(path: PathBuf) -> Result<Tree> {
     let metadata = fs::metadata(&path)?;
     if metadata.is_dir() {
         let mut children = Vec::new();
-        for entry in fs::read_dir(&path)?.flatten() {
+        for entry in fs::read_dir(&path)? {
+            let entry = entry?;
             let file_type = entry.file_type()?;
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = entry.file_name().into_string().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("entry name is not valid UTF-8: {}", entry.path().display()),
+                )
+            })?;
             let child_path = entry.path();
 
             if file_type.is_dir() {

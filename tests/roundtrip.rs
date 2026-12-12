@@ -235,6 +235,32 @@ fn pack_dir_rejects_output_inside_input() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn pack_dir_rejects_non_utf8_names() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        src.join(OsString::from_vec(vec![b'f', 0x80])),
+        b"not representable in the archive format",
+    )
+    .unwrap();
+
+    let err = pack_dir_to(&src, Vec::new(), &PackOptions::default()).unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            ZupError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput
+        ),
+        "{err}"
+    );
+    assert!(err.to_string().contains("UTF-8"), "{err}");
+}
+
 #[test]
 fn pack_dir_without_compression() {
     let tmp = TempDir::new().unwrap();
