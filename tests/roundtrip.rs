@@ -290,6 +290,34 @@ fn pack_dir_without_compression() {
 }
 
 #[test]
+fn compression_stats_reflect_the_configuration() {
+    let options = PackOptions {
+        compression: None,
+        threads: 1,
+    };
+    let mut writer = ZupWriter::with_options(Vec::new(), options);
+    writer.add_file("raw.txt", b"raw contents").unwrap();
+    let (_, stats) = writer.finish().unwrap();
+    assert!(!stats.compression_enabled);
+    let display = stats.to_string();
+    assert!(!display.contains("Compressed bytes"), "{display}");
+    assert!(!display.contains("compression ratio"), "{display}");
+
+    // Even an empty archive reports compression as enabled when requested;
+    // output byte counts do not determine the configuration.
+    let writer = ZupWriter::with_options(
+        Vec::new(),
+        PackOptions {
+            threads: 1,
+            ..PackOptions::default()
+        },
+    );
+    let (_, stats) = writer.finish().unwrap();
+    assert!(stats.compression_enabled);
+    assert!(stats.to_string().contains("Compressed bytes"));
+}
+
+#[test]
 fn thread_count_variants() {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("src");

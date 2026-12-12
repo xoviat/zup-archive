@@ -101,6 +101,8 @@ impl Default for PackOptions {
 /// Counters collected while packing, mirroring docserver's pack statistics.
 #[derive(Clone, Debug, Default)]
 pub struct PackStats {
+    /// Whether zstd compression was enabled for this pack operation.
+    pub compression_enabled: bool,
     /// Files written (after deduplication of paths, not content).
     pub total_files: u64,
     /// Directories written.
@@ -167,7 +169,7 @@ impl fmt::Display for PackStats {
                 self.uncompressed_bytes_after_dedup
             )
         )?;
-        if self.compression_enabled() {
+        if self.compression_enabled {
             writeln!(
                 f,
                 "  Compressed bytes   before dedup: {} ({:.1} MB)",
@@ -198,12 +200,6 @@ impl fmt::Display for PackStats {
         }
         writeln!(f, "  Time elapsed: {:?}", self.elapsed)?;
         Ok(())
-    }
-}
-
-impl PackStats {
-    fn compression_enabled(&self) -> bool {
-        self.compressed_bytes_before_dedup > 0 || self.dict_bytes > 0
     }
 }
 
@@ -822,7 +818,10 @@ fn pack_tree<W: Write>(mut tree: Tree, out: W, options: &PackOptions) -> Result<
         comp,
         offset: 0,
         hash_dedup,
-        stats: PackStats::default(),
+        stats: PackStats {
+            compression_enabled: options.compression.is_some(),
+            ..PackStats::default()
+        },
         removed: 0,
         total_files,
     };
