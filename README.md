@@ -98,9 +98,10 @@ let (_sink, stats) = writer.finish()?;
 
 1. Walk the directory tree **once**, capturing file paths; children are
    sorted so the traversal order is stable.
-2. If compression is enabled, shuffle the file list, read samples until
-   `dict_train_size` bytes are collected (deduplicating as it goes), and train
-   a shared zstd dictionary with `zstd::dict::from_continuous`.
+2. If compression is enabled, shuffle the file list and read whole samples
+   without exceeding `dict_train_size` bytes (deduplicating as it goes and
+   skipping samples that do not fit), then train a shared zstd dictionary with
+   `zstd::dict::from_continuous`.
 3. Spawn `threads` workers. Each worker loads a file (from the training cache
    or by reading it fresh), hashes it with BLAKE3, checks the global dedup
    table, compresses it with a clone of the shared prepared dictionary, and

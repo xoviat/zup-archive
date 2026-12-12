@@ -332,6 +332,29 @@ fn compressed_without_dictionary() {
 }
 
 #[test]
+fn dictionary_training_does_not_exceed_its_sample_budget() {
+    let options = PackOptions {
+        compression: Some(Compression {
+            dict_train_size: 1,
+            ..Compression::default()
+        }),
+        threads: 1,
+    };
+    let mut writer = ZupWriter::with_options(Vec::new(), options);
+    writer
+        .add_file("large-sample.txt", vec![b'a'; 1000])
+        .unwrap();
+    let (bytes, stats) = writer.finish().unwrap();
+
+    // The whole sample is larger than the one-byte budget, so it must be
+    // skipped rather than passed to zstd and failing FASTCOVER training.
+    assert_eq!(stats.dict_bytes, 0);
+    assert_eq!(stats.dict_training_error, None);
+    let archive = ZupArchive::new(Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.read("large-sample.txt").unwrap(), vec![b'a'; 1000]);
+}
+
+#[test]
 fn rejects_garbage() {
     assert!(matches!(
         ZupArchive::new(Cursor::new(Vec::<u8>::new())),

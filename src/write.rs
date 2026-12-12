@@ -452,10 +452,22 @@ fn train_dict(
             break;
         }
 
+        let remaining = cfg.dict_train_size - total_len;
+        match &files[id] {
+            FileSrc::Fs(path) if fs::metadata(path)?.len() > remaining as u64 => continue,
+            FileSrc::Mem(bytes) if bytes.len() > remaining => continue,
+            _ => {}
+        }
+
         let file_data = match &files[id] {
             FileSrc::Fs(path) => read_file(path)?,
             FileSrc::Mem(bytes) => FileData::Bytes(Arc::clone(bytes)),
         };
+        // The file may have grown after its metadata was read. Samples are
+        // never truncated, so skip any sample that does not fit in full.
+        if file_data.as_ref().len() > remaining {
+            continue;
+        }
         let file_hash = hash(file_data.as_ref());
 
         cache.hash_cache.insert(id, file_hash);
