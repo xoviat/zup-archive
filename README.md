@@ -58,7 +58,11 @@ archive.extract("./docs-out")?;  // path-traversal safe
 
 `ZupArchive` works over any `Read + Seek` source (`ZupArchive::new`),
 implements the zip-style `by_name` / `by_index` / `file_names` / `entries`
-accessors, and `ZupFile` implements `io::Read`.
+accessors, and `ZupFile` implements `io::Read`. Default resource limits cap
+stored and decompressed node payloads at 100,000,000 bytes, archives at one
+million entries, and directory nesting at 1024 levels. Use
+`ZupArchive::open_with_limits` or `ZupArchive::new_with_limits` with a custom
+`ReadLimits` when different bounds are required.
 
 Because the format does not store uncompressed sizes, `ZupFile::size()`
 returns `None` for compressed entries until they have been read through that

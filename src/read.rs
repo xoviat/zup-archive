@@ -26,8 +26,31 @@ use zstd::dict::DecoderDictionary;
 use crate::error::{Result, ZupError};
 use crate::layout::{self, FLAG_COMPRESSED, FLAG_DIR, MAX_NODE_LEN, Superblock};
 
-/// Guard against corrupt archives that nest directories cyclically.
-const MAX_DEPTH: usize = 1024;
+/// Resource limits applied while indexing and decoding an archive.
+///
+/// The defaults are also the writer's output limits. Use
+/// [`ZupArchive::new_with_limits`] or [`ZupArchive::open_with_limits`] to
+/// accommodate archives with different requirements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadLimits {
+    /// Maximum stored or decompressed payload size of one node, in bytes.
+    /// This also limits the embedded dictionary.
+    pub max_node_len: u64,
+    /// Maximum number of file and directory entries, excluding the root.
+    pub max_entries: usize,
+    /// Maximum directory nesting depth below the root.
+    pub max_depth: usize,
+}
+
+impl Default for ReadLimits {
+    fn default() -> Self {
+        Self {
+            max_node_len: MAX_NODE_LEN,
+            max_entries: 1_000_000,
+            max_depth: 1024,
+        }
+    }
+}
 
 /// A `.zup` archive.
 ///
@@ -43,6 +66,7 @@ pub struct ZupArchive<R: Read + Seek> {
     dict: Option<DecoderDictionary<'static>>,
     root: layout::Node,
     file_len: u64,
+    limits: ReadLimits,
     entries: Vec<Entry>,
     index: HashMap<String, usize>,
 }
@@ -55,19 +79,31 @@ struct Entry {
 }
 
 impl ZupArchive<fs::File> {
-    /// Opens a `.zup` archive from the file system.
+    /// Opens a `.zup` archive from the file system with default
+    /// [`ReadLimits`].
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         Self::new(fs::File::open(path)?)
+    }
+
+    /// Opens a `.zup` archive from the file system with explicit resource
+    /// limits.
+    pub fn open_with_limits<P: AsRef<Path>>(path: P, limits: ReadLimits) -> Result<Self> {
+        Self::new_with_limits(fs::File::open(path)?, limits)
     }
 }
 
 impl<R: Read + Seek> ZupArchive<R> {
-    /// Reads an archive from `reader`.
+    /// Reads an archive from `reader` with default [`ReadLimits`].
+    pub fn new(reader: R) -> Result<Self> {
+        Self::new_with_limits(reader, ReadLimits::default())
+    }
+
+    /// Reads an archive from `reader` with explicit resource limits.
     ///
     /// The superblock is read from the end of the stream, the shared
     /// decompression dictionary (if any) is loaded, and the entry index is
     /// built by walking the directory tree.
-    pub fn new(mut reader: R) -> Result<Self> {
+    pub fn new_with_limits(mut reader: R, limits: ReadLimits) -> Result<Self> {
         let file_len = reader.seek(SeekFrom::End(0))?;
         if file_len < Superblock::LEN as u64 {
             return Err(ZupError::invalid("file too small to contain a superblock"));
@@ -92,6 +128,7 @@ impl<R: Read + Seek> ZupArchive<R> {
             dict: None,
             root: superblock.root,
             file_len,
+            limits,
             entries: Vec::new(),
             index: HashMap::new(),
         };
@@ -233,7 +270,7 @@ impl<R: Read + Seek> ZupArchive<R> {
         entries: &mut Vec<Entry>,
         index: &mut HashMap<String, usize>,
     ) -> Result<()> {
-        if depth > MAX_DEPTH {
+        if depth > self.limits.max_depth {
             return Err(ZupError::invalid(
                 "directory nesting too deep (possible cycle)",
             ));
@@ -258,6 +295,9 @@ impl<R: Read + Seek> ZupArchive<R> {
             if is_dir {
                 full.push('/');
             }
+            if entries.len() >= self.limits.max_entries {
+                return Err(ZupError::invalid("archive exceeds the entry limit"));
+            }
 
             index.insert(full.clone(), entries.len());
             entries.push(Entry {
@@ -281,29 +321,41 @@ impl<R: Read + Seek> ZupArchive<R> {
         }
 
         let mut out = Vec::new();
+        // Read one byte beyond the limit so oversized output is detected
+        // without allowing an unbounded decompression allocation.
+        let decode_limit = self.limits.max_node_len.saturating_add(1);
         match &self.dict {
             Some(dict) => {
-                Decoder::with_prepared_dictionary(&data[..], dict)?.read_to_end(&mut out)?;
+                Decoder::with_prepared_dictionary(&data[..], dict)?
+                    .take(decode_limit)
+                    .read_to_end(&mut out)?;
             }
             // The archive carries no dictionary, so its frames were written
             // without one (the writer falls back to plain zstd when dictionary
             // training produces nothing) and decompress standalone.
             None => {
-                Decoder::new(&data[..])?.read_to_end(&mut out)?;
+                Decoder::new(&data[..])?
+                    .take(decode_limit)
+                    .read_to_end(&mut out)?;
             }
+        }
+        if out.len() as u64 > self.limits.max_node_len {
+            return Err(ZupError::invalid("decompressed node too large"));
         }
         Ok(out)
     }
 
     fn read_range(&self, r: layout::Range) -> Result<Vec<u8>> {
-        if r.len > MAX_NODE_LEN {
+        if r.len > self.limits.max_node_len {
             return Err(ZupError::invalid("node range too large"));
         }
         if r.offset.saturating_add(r.len) > self.file_len {
             return Err(ZupError::invalid("node range out of bounds"));
         }
 
-        let mut buffer = vec![0u8; r.len as usize];
+        let len = usize::try_from(r.len)
+            .map_err(|_| ZupError::invalid("node range too large for this platform"))?;
+        let mut buffer = vec![0u8; len];
         let mut reader = self.reader.borrow_mut();
         reader.seek(SeekFrom::Start(r.offset))?;
         reader.read_exact(&mut buffer)?;

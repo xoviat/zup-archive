@@ -72,5 +72,5 @@ mod read;
 mod write;
 
 pub use error::{Result, ZupError};
-pub use read::{ZupArchive, ZupFile};
+pub use read::{ReadLimits, ZupArchive, ZupFile};
 pub use write::{Compression, PackOptions, PackStats, ZupWriter, pack_dir, pack_dir_to};

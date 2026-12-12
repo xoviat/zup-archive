@@ -5,7 +5,9 @@ use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
 use tempfile::TempDir;
-use zup::{Compression, PackOptions, ZupArchive, ZupError, ZupWriter, pack_dir, pack_dir_to};
+use zup::{
+    Compression, PackOptions, ReadLimits, ZupArchive, ZupError, ZupWriter, pack_dir, pack_dir_to,
+};
 
 fn text_file(path: &Path, contents: &str) {
     if let Some(parent) = path.parent() {
@@ -346,6 +348,128 @@ fn rejects_garbage() {
     assert!(matches!(
         ZupArchive::new(Cursor::new(buf)),
         Err(ZupError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn reader_limits_reject_oversized_decompressed_nodes() {
+    use zup::layout::{self, MAGIC, VERSION};
+
+    let compressed = zstd::bulk::Compressor::new(1)
+        .unwrap()
+        .compress(&vec![0; 4096])
+        .unwrap();
+    let root = layout::Node {
+        flags: layout::FLAG_DIR | layout::FLAG_COMPRESSED,
+        range: layout::Range {
+            offset: 0,
+            len: compressed.len() as u64,
+        },
+    };
+    let mut bytes = compressed;
+    bytes.extend_from_slice(
+        &layout::Superblock {
+            dict: None,
+            root,
+            version: VERSION,
+            magic: MAGIC,
+        }
+        .to_bytes(),
+    );
+
+    let result = ZupArchive::new_with_limits(
+        Cursor::new(bytes),
+        ReadLimits {
+            max_node_len: 64,
+            ..ReadLimits::default()
+        },
+    );
+    assert!(
+        matches!(
+            result,
+            Err(ZupError::InvalidFormat("decompressed node too large"))
+        ),
+        "compressed directory exceeded the configured limit"
+    );
+}
+
+#[test]
+fn reader_limits_reject_excessive_entries() {
+    use zup::layout::{self, MAGIC, VERSION};
+
+    let child = layout::Node {
+        flags: 0,
+        range: layout::Range { offset: 0, len: 0 },
+    };
+    let mut payload = Vec::new();
+    for name in ["a", "b"] {
+        payload.push(1);
+        payload.extend_from_slice(name.as_bytes());
+        payload.extend_from_slice(&child.to_bytes());
+    }
+    let root = layout::Node {
+        flags: layout::FLAG_DIR,
+        range: layout::Range {
+            offset: 0,
+            len: payload.len() as u64,
+        },
+    };
+    let mut bytes = payload;
+    bytes.extend_from_slice(
+        &layout::Superblock {
+            dict: None,
+            root,
+            version: VERSION,
+            magic: MAGIC,
+        }
+        .to_bytes(),
+    );
+
+    let result = ZupArchive::new_with_limits(
+        Cursor::new(bytes),
+        ReadLimits {
+            max_entries: 1,
+            ..ReadLimits::default()
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(ZupError::InvalidFormat("archive exceeds the entry limit"))
+    ));
+}
+
+#[test]
+fn reader_limits_reject_excessive_depth() {
+    use zup::layout::{self, MAGIC, VERSION};
+
+    let root = layout::Node {
+        flags: layout::FLAG_DIR,
+        range: layout::Range { offset: 0, len: 22 },
+    };
+    let mut bytes = vec![1, b'a'];
+    bytes.extend_from_slice(&root.to_bytes());
+    bytes.extend_from_slice(
+        &layout::Superblock {
+            dict: None,
+            root,
+            version: VERSION,
+            magic: MAGIC,
+        }
+        .to_bytes(),
+    );
+
+    let result = ZupArchive::new_with_limits(
+        Cursor::new(bytes),
+        ReadLimits {
+            max_depth: 4,
+            ..ReadLimits::default()
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(ZupError::InvalidFormat(
+            "directory nesting too deep (possible cycle)"
+        ))
     ));
 }
 
