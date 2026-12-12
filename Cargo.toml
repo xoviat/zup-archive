@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.88"
 description = "Read and write .zup archives: the content-deduplicated, dictionary-compressed archive format from embassy-rs/docserver, with a zip-like API"
 readme = "README.md"
+license = "MIT OR Apache-2.0"
+documentation = "https://docs.rs/zup-archive"
+exclude = ["/interop/"]
 keywords = ["archive", "zup", "compression", "zstd", "zip"]
 categories = ["compression", "encoding", "filesystem"]
 

@@ -14,8 +14,8 @@ soundness hazards of concurrent file modification.
 
 > **Provenance:** `src/layout.rs`, `src/blocking_map.rs`, and the core of
 > `src/read.rs` / `src/write.rs` are ports of `embassy-rs/docserver`
-> (`src/common/zup/*` and `src/common/blocking_map.rs`). See upstream for its
-> licensing terms.
+> (`src/common/zup/*` and `src/common/blocking_map.rs`), used under the
+> Embassy project's dual MIT/Apache-2.0 license.
 
 ## Format
 
@@ -159,5 +159,11 @@ docserver's implementation, all bug fixes or hardening:
 
 ## License
 
-See the upstream `embassy-rs/docserver` repository for the license of the
-extracted format code.
+Licensed under either of
+
+* Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <https://www.apache.org/licenses/LICENSE-2.0>)
+* MIT License ([LICENSE-MIT](LICENSE-MIT) or
+  <https://opensource.org/licenses/MIT>)
+
+at your option.
